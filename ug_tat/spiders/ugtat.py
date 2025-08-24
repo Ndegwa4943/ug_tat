@@ -4,6 +4,8 @@ import os
 import datetime
 import re
 from urllib.parse import urlparse, unquote
+import base64  # Import the base64 library
+from ug_tat.items import DocumentItem
 
 class TatSpider(scrapy.Spider):
     name = 'tat_spider'
@@ -70,12 +72,18 @@ class TatSpider(scrapy.Spider):
             else:
                 section = 'other'
 
+            # The slug should be based on a consistent part of the URL
             slug = self._get_slug_from_url(response.url)
 
             # Extract the title and prepare the item for the next callback
-            title = response.xpath(f"//a[@href='{link}']/text()").get()
+            title = response.xpath(
+                f"//a[@href='{link}']/ancestor::div[contains(@class, 'item-title')]//text()"
+            ).get()
+            
             if not title:
                 title = response.xpath(f"//a[@href='{link}']/preceding-sibling::div[contains(@class, 'wpdm_title')]/text()").get()
+            
+            file_name = self._get_filename_from_url(full_link, title)
 
             yield scrapy.Request(
                 url=full_link,
@@ -84,7 +92,8 @@ class TatSpider(scrapy.Spider):
                     'title': title, 
                     'source_url': full_link,
                     'section': section,
-                    'slug': slug
+                    'slug': slug,
+                    'name': file_name
                 }
             )
             
@@ -94,12 +103,9 @@ class TatSpider(scrapy.Spider):
         """
         from ug_tat.items import DocumentItem
         
-        # Extract metadata from the URL and meta data
-        url_path = urlparse(response.url).path
-        file_name = os.path.basename(url_path)
-        
         # Get data from the meta dictionary
         meta = response.meta
+        file_name = meta.get('name')
         section = meta.get('section')
         title = meta.get('title')
         slug = meta.get('slug')
@@ -108,6 +114,12 @@ class TatSpider(scrapy.Spider):
         source_file = response.body
         file_hash = hashlib.sha256(source_file).hexdigest()
         
+        # Construct the full path string before encoding
+        full_path_string = f'uganda.tat.{section}.{file_name}'
+        
+        # Base32 encode the ENTIRE path string as you requested
+        base32_encoded_path = base64.b32encode(full_path_string.encode('utf-8')).decode('utf-8').lower()
+        
         # Populate and yield the DocumentItem
         document_item = DocumentItem(
             url=response.url,
@@ -115,7 +127,7 @@ class TatSpider(scrapy.Spider):
             version='Version One',
             name=file_name,
             timestamp=datetime.datetime.now(),
-            path=f'uganda.tat.{section}',
+            path=base32_encoded_path,  # Now just the single encoded string
             title=title.strip() if title else 'No Title',
             section=section,
             slug=slug,
@@ -133,7 +145,32 @@ class TatSpider(scrapy.Spider):
         yield document_item
 
     def _get_slug_from_url(self, url):
+        """
+        Extracts a valid slug from a URL.
+        """
         parsed = urlparse(url).path.strip('/').split('/')
-        if parsed:
+        if parsed and parsed[-1]:
             return parsed[-1]
         return 'no_slug'
+
+    def _get_filename_from_url(self, url, title=None):
+            """
+            Extracts a filename from the URL, or uses the title as a fallback.
+            """
+            parsed = urlparse(url)
+            # Unquote the path to handle URL-encoded characters
+            path = unquote(parsed.path)
+
+            # Extract the last part of the path as the filename
+            filename = os.path.basename(path.strip('/'))
+
+            # If we successfully extracted a filename from the path, add a .pdf extension.
+            if filename:
+                return filename + '.pdf'
+            
+            # If the path doesn't have a filename, try to use the title as a fallback.
+            if title:
+                # Use a regex to make the title a valid filename
+                return re.sub(r'[^a-zA-Z0-9_.]', '_', title).strip('_') + '.pdf'
+            
+            return 'downloaded_file.pdf'
