@@ -4,7 +4,7 @@ import os
 import datetime
 import re
 from urllib.parse import urlparse, unquote
-import base64  # Import the base64 library
+import base64
 from ug_tat.items import DocumentItem
 
 class TatSpider(scrapy.Spider):
@@ -53,13 +53,20 @@ class TatSpider(scrapy.Spider):
         """
         self.logger.info(f"Scraping final documents from {response.url}")
 
-        # This new XPath finds all downloadable documents based on the `wpdm_icon` class
-        pdf_links = response.xpath("//a[contains(@class,'img-') and .//img[contains(@class,'wpdm_icon')]]/@href").getall()
+        # Use the more specific XPath to find all the document containers
+        document_items = response.xpath("//div[contains(@class,'link-template-widget') and .//img[contains(@class,'wpdm_icon')]]")
 
-        if not pdf_links:
-            self.logger.warning(f"No PDF links found on {response.url}")
+        if not document_items:
+            self.logger.warning(f"No document containers found on {response.url}")
         
-        for link in pdf_links:
+        for item in document_items:
+            # Within each container, find the title and the link
+            title = item.xpath(".//div[contains(@class, 'item-title')]//text()").get()
+            link = item.xpath(".//a[contains(@class,'img-') and .//img[contains(@class,'wpdm_icon')]]/@href").get()
+
+            if not link:
+                continue
+
             full_link = response.urljoin(link)
             
             # Determine the section and slug
@@ -74,16 +81,14 @@ class TatSpider(scrapy.Spider):
 
             # The slug should be based on a consistent part of the URL
             slug = self._get_slug_from_url(response.url)
+            
+            # Get the filename from the URL, which is a reliable extraction
+            file_name = self._get_filename_from_url(full_link)
 
-            # Extract the title and prepare the item for the next callback
-            title = response.xpath(
-                f"//a[@href='{link}']/ancestor::div[contains(@class, 'item-title')]//text()"
-            ).get()
-            
+            # --- CRUCIAL FIX: Use the filename as a fallback for the title ---
+            # If the title XPath failed, use the filename instead.
             if not title:
-                title = response.xpath(f"//a[@href='{link}']/preceding-sibling::div[contains(@class, 'wpdm_title')]/text()").get()
-            
-            file_name = self._get_filename_from_url(full_link, title)
+                title = file_name.replace('.pdf', '').replace('-', ' ').replace('_', ' ').strip().title()
 
             yield scrapy.Request(
                 url=full_link,
@@ -154,23 +159,23 @@ class TatSpider(scrapy.Spider):
         return 'no_slug'
 
     def _get_filename_from_url(self, url, title=None):
-            """
-            Extracts a filename from the URL, or uses the title as a fallback.
-            """
-            parsed = urlparse(url)
-            # Unquote the path to handle URL-encoded characters
-            path = unquote(parsed.path)
+        """
+        Extracts a filename from the URL, or uses the title as a fallback.
+        """
+        parsed = urlparse(url)
+        # Unquote the path to handle URL-encoded characters
+        path = unquote(parsed.path)
 
-            # Extract the last part of the path as the filename
-            filename = os.path.basename(path.strip('/'))
+        # Extract the last part of the path as the filename
+        filename = os.path.basename(path.strip('/'))
 
-            # If we successfully extracted a filename from the path, add a .pdf extension.
-            if filename:
-                return filename + '.pdf'
-            
-            # If the path doesn't have a filename, try to use the title as a fallback.
-            if title:
-                # Use a regex to make the title a valid filename
-                return re.sub(r'[^a-zA-Z0-9_.]', '_', title).strip('_') + '.pdf'
-            
-            return 'downloaded_file.pdf'
+        # If we successfully extracted a filename from the path, add a .pdf extension.
+        if filename:
+            return filename + '.pdf'
+        
+        # If the path doesn't have a filename, try to use the title as a fallback.
+        if title:
+            # Use a regex to make the title a valid filename
+            return re.sub(r'[^a-zA-Z0-9_.]', '_', title).strip('_') + '.pdf'
+        
+        return 'downloaded_file.pdf'
