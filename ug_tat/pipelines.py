@@ -78,12 +78,6 @@ class UgTatPipeline:
             if hasattr(spider, "crawler"):
                 spider.crawler.stats.inc_value("db/saved_items")
 
-            # FILESYSTEM: Save file locally (only for new, non-duplicate files)
-            #os.makedirs(local_dir, exist_ok=True)
-            #with open(file_path, "wb") as f:
-              #  f.write(item['source_file'])
-            #spider.logger.info(f"Saved new file to {file_path}")
-
         except SQLAlchemyError:
             self.session.rollback()
             logger.exception("SQLAlchemy insert failed")
